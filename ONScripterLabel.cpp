@@ -73,6 +73,7 @@ typedef HINSTANCE (WINAPI *ShellExecuteA_t)(HWND, LPCSTR, LPCSTR, LPCSTR, LPCSTR
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <pwd.h>
+#include <cerrno>
 #endif
 #if !defined(WIN32) && !defined(MACOSX)
 #include "resources.h"
@@ -128,6 +129,7 @@ static struct FuncLUT{
     {"tateyoko",   &ONScripterLabel::tateyokoCommand},
     {"tal", &ONScripterLabel::talCommand},
     {"tablegoto",   &ONScripterLabel::tablegotoCommand},
+    {"tablegosub",   &ONScripterLabel::tablegotoCommand},
     {"systemcall",   &ONScripterLabel::systemcallCommand},
     {"strsph",   &ONScripterLabel::strspCommand},
     {"strsp",   &ONScripterLabel::strspCommand},
@@ -1139,54 +1141,48 @@ int ONScripterLabel::init()
         setSavePath(path);
         delete[] path;
 #elif defined LINUX
-    // On Linux, check for legacy ~/.gameid first, then fall back to XDG (~/.local/share/gameid)
-    passwd* pwd = getpwuid(getuid());
-    if (pwd) {
-        // 1. Construire le chemin legacy (~/.gameid)
-        char* legacy_path = new char[strlen(pwd->pw_dir) + strlen(gameid) + 3]; // "/.gameid\0"
-        sprintf(legacy_path, "%s/.%s", pwd->pw_dir, gameid);
+        // On Linux, use the legacy ~/.gameid directory if it already
+        // exists, otherwise fall back to the XDG data directory
+        // (~/.local/share/gameid).
+        passwd* pwd = getpwuid(getuid());
+        if (pwd) {
+            // Build the legacy path (~/.gameid/)
+            char* legacy_path = new char[strlen(pwd->pw_dir) + strlen(gameid) + 4];
+            sprintf(legacy_path, "%s%c.%s%c",
+                    pwd->pw_dir, DELIMITER, gameid, DELIMITER);
 
-        // 2. Vérifier si le dossier legacy existe
-        struct stat st;
-        if (stat(legacy_path, &st) == 0 && S_ISDIR(st.st_mode)) {
-            // Le dossier legacy existe, l'utiliser
-            script_h.save_path = legacy_path;
-        } else {
-            // 3. Sinon, utiliser XDG_DATA_HOME (~/.local/share/gameid)
-            delete[] legacy_path; // Libérer le chemin legacy inutilisé
-
-            // Récupérer XDG_DATA_HOME (ou utiliser la valeur par défaut)
-            const char* xdg_data_home = getenv("XDG_DATA_HOME");
-            const char* local_share_path;
-
-            if (xdg_data_home) {
-                local_share_path = xdg_data_home;
+            struct stat st;
+            if (stat(legacy_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+                // The legacy directory exists, keep using it.
+                script_h.save_path = legacy_path;
             } else {
-                // Construire ~/.local/share/
-                local_share_path = new char[strlen(pwd->pw_dir) + 18]; // "/.local/share\0"
-                sprintf((char*)local_share_path, "%s/.local/share", pwd->pw_dir);
-            }
+                delete[] legacy_path;
 
-            // Construire le chemin final : ~/.local/share/gameid/
-            script_h.save_path = new char[strlen(local_share_path) + strlen(gameid) + 2]; // "/gameid\0"
-            sprintf(script_h.save_path, "%s/%s", local_share_path, gameid);
+                // Build the XDG data path (<XDG_DATA_HOME>/gameid/),
+                // defaulting to ~/.local/share if the variable is unset.
+                const char* xdg_data_home = getenv("XDG_DATA_HOME");
+                char* local_share_path = NULL;
+                if (!xdg_data_home || !*xdg_data_home) {
+                    local_share_path = new char[strlen(pwd->pw_dir) + strlen("/.local/share") + 1];
+                    sprintf(local_share_path, "%s%c.local%cshare",
+                            pwd->pw_dir, DELIMITER, DELIMITER);
+                    xdg_data_home = local_share_path;
+                }
 
-            // Créer le répertoire (avec création récursive si nécessaire)
-            // Note : On suppose que ~/.local/share/ existe déjà (créé par le système)
-            if (mkdir(script_h.save_path, 0755) != 0 && errno != EEXIST) {
-                // Échec de la création, utiliser un chemin de repli
-                delete[] script_h.save_path;
-                if (!xdg_data_home) delete[] (char*)local_share_path; // Libérer si alloué
-                setSavePath(archive_path.get_path(0));
-            } else if (!xdg_data_home) {
-                // Libérer local_share_path si alloué dynamiquement
-                delete[] (char*)local_share_path;
+                script_h.save_path = new char[strlen(xdg_data_home) + strlen(gameid) + 3];
+                sprintf(script_h.save_path, "%s%c%s%c",
+                        xdg_data_home, DELIMITER, gameid, DELIMITER);
+
+                // The XDG data directory itself is expected to exist;
+                // only the game-specific directory is created here.
+                if (mkdir(script_h.save_path, 0755) != 0 && errno != EEXIST) {
+                    delete[] script_h.save_path;
+                    setSavePath(archive_path.get_path(0));
+                }
+                delete[] local_share_path;
             }
         }
-    } else {
-        // Échec de getpwuid, utiliser un chemin de repli
-        setSavePath(archive_path.get_path(0));
-    }
+        else setSavePath(archive_path.get_path(0));
 #else
         // Fall back on default ONScripter behaviour if we don't have
         // any better ideas.
@@ -1266,7 +1262,7 @@ int ONScripterLabel::init()
 #if defined(MACOSX)
     char* macos_font_file;
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *hiraginoPath = @"/System/Library/Fonts/ãã©ã­ããä¸¸ã³ã? ProN W4.ttc";
+    NSString *hiraginoPath = [NSString stringWithCString:(const char *)shiftjis_data::paths::hiragino_shiftjis encoding:NSShiftJISStringEncoding];
     if ([fm fileExistsAtPath:hiraginoPath])
     {
         macos_font_file = new char[ strlen([hiraginoPath UTF8String]) + 1 ];
@@ -2486,6 +2482,13 @@ void ONScripterLabel::decodeExbtnControl( const char *ctl_str, SDL_Rect *check_s
             else
                 cell_no = 0;
             refreshSprite( sprite_no, true, cell_no, check_src_rect, check_dst_rect );
+# if 0
+            if ( sprite_info[sprite_no].is_animatable )
+                forceResetAnimTimer();
+#else
+            // Needs a kick-start here
+            advanceAnimPhase();
+#endif
         }
         else if (com == 'S' || com == 's'){
             sprite_no = getNumberFromBuffer( &ctl_str );

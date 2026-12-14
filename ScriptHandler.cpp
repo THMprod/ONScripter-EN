@@ -42,6 +42,7 @@
 #include "ScriptHandler.h"
 #include "Encoding.h"
 #include "Reporter.h" // error reporting
+#include "ShiftJISData.h"
 #include <sys/stat.h>
 #include <sys/types.h>
 #ifdef WIN32
@@ -1511,22 +1512,22 @@ int ScriptHandler::getStringFromInteger( char *buffer, int no, int num_column,
     int c = 0;
     if (is_zero_inserted){
         for (i=0 ; i<num_space ; i++){
-            buffer[c++] = ((char*)"‚O")[0];
-            buffer[c++] = ((char*)"‚O")[1];
+            buffer[c++] = (char)shiftjis_data::inserts::wide_zero[0];
+            buffer[c++] = (char)shiftjis_data::inserts::wide_zero[1];
         }
     }
     else{
         for (i=0 ; i<num_space ; i++){
-            buffer[c++] = ((char*)"@")[0];
-            buffer[c++] = ((char*)"@")[1];
+            buffer[c++] = (char)shiftjis_data::inserts::wide_space[0];
+            buffer[c++] = (char)shiftjis_data::inserts::wide_space[1];
         }
     }
     if (num_minus == 1){
         if (code == Encoding::CODE_CP932){
             // This probably should use the bigger dash, but SJIS
             // doesn't like that. Can this file use UTF-8?
-            buffer[c++] = "|"[0];
-            buffer[c++] = "|"[1];
+            buffer[c++] = (char)shiftjis_data::inserts::wide_dash[0];
+            buffer[c++] = (char)shiftjis_data::inserts::wide_dash[1];
         }
         if (code == Encoding::CODE_UTF8){
             buffer[c++] = 0xef;
@@ -1535,11 +1536,10 @@ int ScriptHandler::getStringFromInteger( char *buffer, int no, int num_column,
         }
     }
     c = (num_column-1)*n;
-    char num_str[] = "‚O‚P‚Q‚R‚S‚T‚U‚V‚W‚X";
     for (i=0 ; i<num_digit ; i++){
         if (code == Encoding::CODE_CP932){
-            buffer[c]   = num_str[no % 10 * 2];
-            buffer[c+1] = num_str[no % 10 * 2 + 1];
+            buffer[c]   = (char)shiftjis_data::inserts::wide_numbers[no % 10 * 2];
+            buffer[c+1] = (char)shiftjis_data::inserts::wide_numbers[no % 10 * 2 + 1];
         }
         if (code == Encoding::CODE_UTF8){
             buffer[c]   = 0xef;
@@ -1636,21 +1636,9 @@ int ScriptHandler::readScript( DirPaths &path )
     while ((fp == NULL) && (n<archive_path->get_num_paths())) {
         const char *curpath = archive_path->get_path(n);
         const char *filename = "";
-        
-        // SHIFT-JIS scripts:
-        if ((fp = fopen(curpath, "0.txt", "rb")) != NULL){
-            encrypt_mode = 0;
-            filename = "0.txt";
-            file_extension = ".txt";
-        }
-        else if ((fp = fopen(curpath, "00.txt", "rb")) != NULL){
-            encrypt_mode = 0;
-            filename = "00.txt";
-            file_extension = ".txt";
-        }
 
         // UTF-8 scripts:
-        else if ((fp = fopen(curpath, "0.utf", "rb")) != NULL){
+        if ((fp = fopen(curpath, "0.utf", "rb")) != NULL){
             encrypt_mode = 0;
             filename = "0.utf";
             file_extension = ".utf";
@@ -1682,7 +1670,28 @@ int ScriptHandler::readScript( DirPaths &path )
             enc.setEncoding(Encoding::CODE_UTF8);
             printf("00.utf.txt detected; entering UTF-8 mode\n");
         }
+		
+        // SHIFT-JIS scripts:
+        else if ((fp = fopen(curpath, "0.txt", "rb")) != NULL){
+            encrypt_mode = 0;
+            filename = "0.txt";
+            file_extension = ".txt";
+        }
+        else if ((fp = fopen(curpath, "00.txt", "rb")) != NULL){
+            encrypt_mode = 0;
+            filename = "00.txt";
+            file_extension = ".txt";
+        }
 
+        // Obfuscated UTF-8 scripts:
+        else if ((fp = fopen(curpath, "pscript.dat", "rb")) != NULL){
+            encrypt_mode = 1;
+            filename = "pscript.dat";
+
+            enc.setEncoding(Encoding::CODE_UTF8);
+            printf("pscript.dat detected; entering UTF-8 mode\n");
+        }
+			
         // Obfuscated SHIFT-JIS scripts:
         else if ((fp = fopen(curpath, "nscr_sec.dat", "rb")) != NULL){
             encrypt_mode = 2;
@@ -1695,15 +1704,6 @@ int ScriptHandler::readScript( DirPaths &path )
         else if ((fp = fopen(curpath, "nscript.dat", "rb")) != NULL){
             encrypt_mode = 1;
             filename = "nscript.dat";
-        }
-
-        // Obfuscated UTF-8 scripts:
-        else if ((fp = fopen(curpath, "pscript.dat", "rb")) != NULL){
-            encrypt_mode = 1;
-            filename = "pscript.dat";
-
-            enc.setEncoding(Encoding::CODE_UTF8);
-            printf("pscript.dat detected; entering UTF-8 mode\n");
         }
 
         if (fp != NULL) {

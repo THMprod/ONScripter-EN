@@ -34,6 +34,7 @@
 #include "Encoding.h"
 #include "ONScripterLabel.h"
 #include "graphics_resize.h"
+#include "ShiftJISData.h"
 #include "version.h"
 
 #include <cstdio>
@@ -210,13 +211,13 @@ int ONScripterLabel::vspCommand()
     if (vsp2_flag){
         if (sprite2_info[ no ].image_surface &&
             (visible != sprite2_info[ no ].visible))
-            dirty_rect.add( sprite2_info[no].bounding_rect );
+            dirty_rect.add( sprite2_info[ no ].bounding_rect );
         sprite2_info[ no ].visible = visible;
     }
     else {
         if (sprite_info[ no ].image_surface &&
             (visible != sprite_info[ no ].visible))
-            dirty_rect.add( sprite_info[no].pos );
+            dirty_rect.add( sprite_info[ no ].pos );
         sprite_info[ no ].visible = visible;
         if ((v==0) && sprite_info[ no ].is_animatable){
             sprite_info[ no ].current_cell = 0;
@@ -470,13 +471,20 @@ int ONScripterLabel::talCommand()
 
 int ONScripterLabel::tablegotoCommand()
 {
+    bool tablegosub_flag = false;
+    if (script_h.isName("tablegosub")) tablegosub_flag = true;
+
     int count = 0;
     int no = script_h.readInt();
 
     while( script_h.getEndStatus() & ScriptHandler::END_COMMA ){
         const char *buf = script_h.readLabel();
         if ( count++ == no ){
-            setCurrentLabel( buf+1 );
+            if (tablegosub_flag == false) // tablegoto
+                setCurrentLabel( buf+1 );
+            else
+                gosubReal( buf+1, script_h.getNext() ); // tablegosub
+
             break;
         }
     }
@@ -512,7 +520,7 @@ int ONScripterLabel::strpxlenCommand()
     // I think sentence_font is the correct way to do this?
     // -Galladite 2024-08-09
     printf("Just about to call strpxlen internally.\n");
-    script_h.setInt( &script_h.pushed_variable, strpxlen(str, &sentence_font) );
+    script_h.setInt( &script_h.pushed_variable, (int)(strpxlen(str, &sentence_font) + 0.5f) );
     printf("Just called strpxlen internally.\n");
 
     return RET_CONTINUE;
@@ -782,7 +790,7 @@ int ONScripterLabel::splitonceCommand()
 
     // Advance buffer
     save_buf += c;
-    if (save_buf != '\0') save_buf++; // Don't include the delimeter in the remainder, unless we had no delimeter.
+    if (*save_buf != '\0') save_buf++; // Don't include the delimeter in the remainder, unless we had no delimeter.
     // If we have more of the string, save it into another variable
     //
     // UPDATE: do this no matter what. If there is nothing left over,
@@ -1130,6 +1138,10 @@ int ONScripterLabel::setwindow4Command()
     setwindowCore(false);
 
     bool lbflush = script_h.readInt()?true:false;
+    if ( script_h.getEndStatus() & ScriptHandler::END_COMMA )
+        sentence_font.is_rtl = (script_h.readInt() == 1);
+    else
+        sentence_font.is_rtl = false;
 
     if (lbflush) {
         lookbackflushCommand();
@@ -2303,7 +2315,9 @@ int ONScripterLabel::lspCommand()
 
     if ( sprite_info[no].visible )
         dirty_rect.add( sprite_info[no].pos );
-    if ( sprite_info[ no ].is_animatable ) advanceAnimPhase();
+    if ( sprite_info[ no ].is_animatable ) {
+        advanceAnimPhase();
+    }
 
     return RET_CONTINUE;
 }
@@ -2932,7 +2946,7 @@ int ONScripterLabel::gettagCommand()
 
                 else {
                     unicode1 = script_h.enc.getUTF16(buf);
-                    unicode2 = script_h.enc.getUTF16("?¿½?¿½", Encoding::CODE_CP932);
+                    unicode2 = script_h.enc.getUTF16((const char *)shiftjis_data::inserts::questions, Encoding::CODE_CP932);
                     while(*buf != '/' && *buf != 0 && unicode1 != unicode2) {
                         buf += script_h.enc.getBytes(buf[0]);
                     }
