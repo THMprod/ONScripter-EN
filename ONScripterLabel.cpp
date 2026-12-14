@@ -73,6 +73,7 @@ typedef HINSTANCE (WINAPI *ShellExecuteA_t)(HWND, LPCSTR, LPCSTR, LPCSTR, LPCSTR
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <pwd.h>
+#include <cerrno>
 #endif
 #if !defined(WIN32) && !defined(MACOSX)
 #include "resources.h"
@@ -1140,13 +1141,46 @@ int ONScripterLabel::init()
         setSavePath(path);
         delete[] path;
 #elif defined LINUX
-        // On Linux (and similar *nixen), place in ~/.gameid
+        // On Linux, use the legacy ~/.gameid directory if it already
+        // exists, otherwise fall back to the XDG data directory
+        // (~/.local/share/gameid).
         passwd* pwd = getpwuid(getuid());
         if (pwd) {
-            script_h.save_path = new char[strlen(pwd->pw_dir) + strlen(gameid) + 4];
-            sprintf(script_h.save_path, "%s%c.%s%c", 
+            // Build the legacy path (~/.gameid/)
+            char* legacy_path = new char[strlen(pwd->pw_dir) + strlen(gameid) + 4];
+            sprintf(legacy_path, "%s%c.%s%c",
                     pwd->pw_dir, DELIMITER, gameid, DELIMITER);
-            mkdir(script_h.save_path, 0755);
+
+            struct stat st;
+            if (stat(legacy_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+                // The legacy directory exists, keep using it.
+                script_h.save_path = legacy_path;
+            } else {
+                delete[] legacy_path;
+
+                // Build the XDG data path (<XDG_DATA_HOME>/gameid/),
+                // defaulting to ~/.local/share if the variable is unset.
+                const char* xdg_data_home = getenv("XDG_DATA_HOME");
+                char* local_share_path = NULL;
+                if (!xdg_data_home || !*xdg_data_home) {
+                    local_share_path = new char[strlen(pwd->pw_dir) + strlen("/.local/share") + 1];
+                    sprintf(local_share_path, "%s%c.local%cshare",
+                            pwd->pw_dir, DELIMITER, DELIMITER);
+                    xdg_data_home = local_share_path;
+                }
+
+                script_h.save_path = new char[strlen(xdg_data_home) + strlen(gameid) + 3];
+                sprintf(script_h.save_path, "%s%c%s%c",
+                        xdg_data_home, DELIMITER, gameid, DELIMITER);
+
+                // The XDG data directory itself is expected to exist;
+                // only the game-specific directory is created here.
+                if (mkdir(script_h.save_path, 0755) != 0 && errno != EEXIST) {
+                    delete[] script_h.save_path;
+                    setSavePath(archive_path.get_path(0));
+                }
+                delete[] local_share_path;
+            }
         }
         else setSavePath(archive_path.get_path(0));
 #else
